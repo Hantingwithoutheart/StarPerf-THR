@@ -2,7 +2,7 @@
 
 Traffic-Aware ISL Rewiring and Distributed Routing in LEO Satellite Networks
 
-[IEEE conference manuscript](paper/main.pdf) · [LaTeX source](paper/main.tex) · [StarPerf upstream](https://github.com/SpaceNetLab/StarPerf_Simulator) · [Original documentation](STARPERF.md)
+
 
 The experiment separates the effect of changing inter-satellite links from the effect of routing on those links. THR uses a predicted demand snapshot to score local changes. The distributed distance vector selects minimum-hop paths; downstream pressure breaks ties among those paths. Intent prioritizes announcements for the destination groups associated with new links.
 
