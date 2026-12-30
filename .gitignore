@@ -1,0 +1,11 @@
+*.h5
+*.pyc
+__pycache__/
+.venv/
+uv.lock
+results/
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+.pytest_cache/

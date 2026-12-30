@@ -1,0 +1,270 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,url}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\plot}[2]{\begin{figure}[!t]\centering\includegraphics[width=\columnwidth]{figures/fig#1.pdf}\caption{#2}\end{figure}}
+\newcommand{\wideplot}[2]{\begin{figure*}[!t]\centering\includegraphics[width=.88\textwidth]{figures/fig#1.pdf}\caption{#2}\end{figure*}}
+\newcommand{\steptext}[1]{\item #1}
+\newenvironment{steps}[1]{\par\smallskip\noindent\rule{\columnwidth}{.4pt}\par\noindent\textbf{#1}\begin{enumerate}\small}{\end{enumerate}\noindent\rule{\columnwidth}{.4pt}\par}
+\begin{document}
+\title{Traffic-Aware ISL Rewiring and Distributed Routing in LEO Satellite Networks}
+\author{\IEEEauthorblockN{Tingxin Han}}
+\maketitle
+\begin{abstract}
+A satellite can have several minimum-hop routes to a ground station, yet all of them may share a congested link. We study how much a constellation can gain by changing a small number of inter-satellite links (ISLs), by choosing among equal-hop routes, and by changing the order in which satellites advertise routes before a topology switch.
+Traffic-Aware Hop Rewiring (THR) uses next-slot demand forecasts to identify paths on which a shortcut would save many transmissions. It evaluates each change locally and assigns exclusive control of each terminal to resolve overlapping proposals. A distributed routing protocol then uses downstream bottleneck pressure to select among equal-hop paths. Finally, the destinations associated with each new link guide the order of route announcements.
+In paired simulations over 100 slots of a 1,584-satellite constellation with 15\% fixed node failures, THR reduced mean hop count by 10.46\%, 9.70\%, and 4.20\% under light, medium, and heavy load, respectively, with minimum-hop routing held fixed. On the THR topology, downstream pressure increased throughput by 1.93\%, 4.27\%, and 6.58\%, respectively. Under heavy load, the combined scheme delivered 9.71\% more traffic with 2.17\% fewer hops than minimum-hop routing on the original long-short link topology. Prioritizing announcements by rewiring intent reduced the rounds needed to prepare routes for 95\% of reachable predicted traffic from 26.49 to 23.42. It did not accelerate convergence of the entire routing table.
+\end{abstract}
+\begin{IEEEkeywords}
+low Earth orbit, inter-satellite links, topology control, distributed routing, congestion, pre-convergence
+\end{IEEEkeywords}
+\section{Introduction}
+A short path is of little use to a new flow if its bottleneck has no capacity left. A satellite with an idle outgoing link may still face this problem several hops downstream. The topology determines which alternatives exist; the routing protocol determines which of them carry traffic. Changing both at once makes it difficult to tell which change helped.
+
+Long-short links (LSLs) offer a useful starting point because they already provide shortcuts across orbital planes. The remaining question is where a small number of additional or replacement links can save the most transmissions. A shortcut that saves one hop for a large volume of traffic can be more useful than one that saves several hops for a rarely used route. Removing an existing link to free a terminal can also undo the benefit elsewhere.
+
+We address these issues with three mechanisms. First, THR ranks local changes by their estimated net savings in traffic-weighted hops. Clusters may share observations, but only one owner can authorize a change to a satellite's terminals. Second, a distributed distance-vector protocol uses neighbors' reports of downstream pressure to choose among minimum-hop paths. Third, the destinations that motivated each new link provide a priority order for pre-convergence. We evaluate the three mechanisms separately and distinguish the traffic that both schemes carry from the traffic admitted by only one scheme.
+\wideplot{01}{Control and forwarding stages. The planner uses predicted demand; the forwarding evaluation uses the realized demand for the target slot.}
+\section{Related Work}
+Bhattacherjee and Singla~\cite{grid} studied repeatable link patterns for fast-moving constellations. Ali and Zhang~\cite{lsl} combine long and short links and consider deployment constraints. Mollakhani et al.~\cite{fast} use local changes to improve network-wide delivery. THR instead weights a path by the demand that uses it and accounts for the cost of removing an existing edge.
+
+Laser terminals must point, acquire, and track their peers. Bhattacharjee et al.~\cite{ondemand} show how setup delay affects on-demand routing. Wang et al.~\cite{wang} jointly schedule links and routes using multi-agent learning. We plan one slot ahead and assume that scheduled links become available at the boundary. This separates the effect of route announcements from optical acquisition.
+
+Distance-based backpressure~\cite{deng} combines queue information with progress toward a destination. Our model has no packet queues. We use requested link utilization as a congestion signal and constrain forwarding by the destination rank. This permits local decisions without distributing a global traffic matrix to every satellite, but it provides no guarantee of throughput optimality.
+\section{Network and Traffic Model}
+\subsection{Constellation and baseline}
+In slot $t$, the graph $G_t=(V_t,E_t)$ contains the surviving satellites and their undirected ISLs. Each satellite has at most four ISLs, each no longer than 5,000 km. For positions $\mathbf r_u,\mathbf r_v$, the propagation time is $\|\mathbf r_u-\mathbf r_v\|_2/c$.
+
+The LSL baseline connects consecutive satellites within each plane. Across planes, the target separation cycles through $1,\ldots,K$ along the orbital sequence, with adjacent planes using opposite orders. The nearest feasible satellite in the target plane is selected subject to range and terminal availability. We remove failed satellites and their incident links after constructing this baseline.
+\subsection{Forecasts and endpoints}
+For 200 ground regions, the static weight $B_{ij}$ incorporates population, a submarine cable capacity adjustment, and a fixed perturbation. With regional activity $a_i(t)$, the normalized origin--destination (OD) demand is
+\begin{equation}
+W_{ij}(t)=\frac{B_{ij}a_i(t)a_j(t)}{\sum_{p\ne q}B_{pq}a_p(t)a_q(t)},\quad i\ne j,
+\end{equation}
+with zero diagonal. A shared LSTM predicts activity one slot ahead from the previous ten slots. THR uses the forecast issued at $t-1$ and the ephemeris for $t$. Only evaluation uses the realized synthetic OD matrix.
+\plot{02}{Realized simulated demand in slot 234. Both axes use the same ordering by mean outgoing demand. This slot minimizes total variation distance to the mean normalized OD matrix across the 100 slots (distance 0.511).}
+We distribute each origin's traffic across access satellites according to its user blocks. A destination region maps to its nearest ground station, which identifies a stable Destination Group $g$. Its eligible downlink sites $A_g(t)$ are the surviving satellites visible at an elevation of at least $25^\circ$. The group ID remains fixed as the sites change.
+\subsection{Single-path microflows}
+We aggregate demand by source satellite and destination group, then divide it equally among four microflows. Each chooses one path. For request rate $d_i$, ISL path $P_i$ and landing satellite $v_i$, the admitted rate is
+\begin{equation}
+s_i=\min\{d_i,\min_{e\in P_i}R_e,R^{\rm DL}_{v_i}\},
+\end{equation}
+where $R$ denotes residual capacity. Both directions share an ISL's capacity. We debit the resources in a fixed flow order and allow partial admission without retrying another path. An empty ISL path needs only downlink capacity. Unreachable demand remains in the offered load.
+\section{Traffic-Aware Hop Rewiring}
+\subsection{HopWork}
+The planner obtains one routing snapshot on the damaged LSL graph. This assignment uses delay, hops and congestion, with eight feedback rounds. It supplies paths and destination trees for planning only; the distributed evaluation does not use these paths.
+
+Let $\mathcal F_{v,g}$ contain the reachable predicted microflows passing through $v$ toward $g$. For predicted rate $f_i$ and remaining hop count $h_i(v)$, define
+\begin{align}
+F_{v,g}&=\sum_{i\in\mathcal F_{v,g}} f_i,\\
+H_{v,g}&=\frac{\sum_{i\in\mathcal F_{v,g}} f_i h_i(v)}{F_{v,g}},\\
+W_v&=\sum_{g:F_{v,g}>0}F_{v,g}H_{v,g}.
+\end{align}
+HopWork $W_v$ measures remaining transmission work in Mbps-hops. At equal rates, eight remaining hops contribute four times as much work as two. This quantity does not measure congestion.
+\subsection{Cluster selection}
+We take up to 48 seeds in descending HopWork order. Each seed focuses on its eight largest destination groups. A cluster of at most 16 satellites includes the seed, satellites along important traffic paths, shared-intent nodes with similar destination profiles, and potential shortcut endpoints. Membership need not be contiguous in orbital coordinates.
+
+To avoid counting the same demand repeatedly, we use a directed link and destination group as a coverage unit $a=(u,v,g)$. Let $w_C(a)$ be the traffic on that unit along the selected paths from the seed of cluster $C$. The marginal coverage is
+\begin{equation}
+\Delta(C)=\sum_a\max\{w_C(a)-M(a),0\}.
+\end{equation}
+Starting with $M=0$, we select the largest marginal gain and update $M(a)\leftarrow\max\{M(a),w_C(a)\}$. We reject candidates with membership Jaccard similarity above 0.80 to a selected cluster and stop at 16 clusters or when no positive gain remains.
+\wideplot{03}{Cluster membership in slot 17. Red and blue indicate ascending and descending motion, respectively, from the latitude change between slots 16 and 18. Rings denote shared members; crosses denote seeds. The lower panel distinguishes core and context membership.}
+\subsection{Core, context, and ownership}
+A satellite can appear in several clusters. Its owner is the cluster with the largest relevant HopWork claim. The owner includes it in its core; other clusters use it as context. Unclaimed satellites retain control of their own ports. A proposing cluster must control at least one affected endpoint. Each other affected owner must consent: its estimated loss may not exceed half the proposer's gain, and the combined losses must be smaller than that gain. A self-owned satellite can authorize use of a vacant port; removing a link requires a separate cost and protection check.
+\subsection{Candidate moves and local scoring}
+A candidate joins nonadjacent healthy satellites in different planes, within nine planes and eight phase positions under cyclic indexing. Each cluster considers up to eight controlled sources and 16 targets per source. Let $B_g(v)$ be the baseline tree estimate of remaining hops. For the principal groups $\mathcal G_u$, the screening score is
+\begin{equation}
+S(u,v)=\sum_{g\in\mathcal G_u}F_{u,g}
+\max\{H_{u,g}-1-B_g(v),0\}.
+\end{equation}
+With two free ports, we add the link. With one full endpoint, we test up to two separate replacements, starting with the lowest link removal cost. This cost estimates the extra hops imposed on the traffic using the old link. We exclude moves with two full endpoints and protect along-track edges, bridges, and edges added in the current episode.
+
+The local graph includes the cluster and its one-hop neighborhood. Each predicted flow contributes once, where it first enters this graph. A boundary hop through an exit $(x,y)$ costs $1+B_g(y)$ if $B_g(y)<B_g(x)$. Let $q_{v,g}$ be the entry rate and $D_g(v)$ and $D_g^m(v)$ the local distances before and after move $m$. The net rewiring gain is
+\begin{equation}
+\Delta W_C(m)=\sum_{v,g}q_{v,g}[D_g(v)-D_g^m(v)].
+\end{equation}
+The fixed external costs make this an estimate, not a full rerouting of the constellation.
+\begin{steps}{Algorithm 1: Local scoring}
+\item Collect first-entry rates and eligible exits for each group.
+\item Run a reverse search from local landing sites and exits.
+\item Apply the proposed changes and repeat with the same exit costs.
+\item For a lost path, set $D_g^m(v)=D_g(v)+|V_{\rm local}|$.
+\item Return the net gain in (8).
+\end{steps}
+\subsection{Adaptive Rewiring Termination}
+Each round accepts up to eight compatible moves across the constellation. Later rounds update local paths, feasibility and residual gains without expanding the original candidate pool. We stop after three rounds, or earlier if no move is accepted, the round gain falls below 10\% of the first-round gain, or fewer than four feasible positive-gain candidates remain. Because clusters can share traffic, summing local gains does not give the realized network-wide savings.
+\section{Distributed Routing}
+\subsection{Destination rank}
+Each eligible downlink site announces rank zero for its group. Other satellites update their ranks from neighbor announcements. At convergence,
+\begin{equation}
+h_g(v)=
+\begin{cases}
+0,&v\in A_g(t),\\
+1+\min_{u\in N(v)}h_g(u),&\text{otherwise}.
+\end{cases}
+\end{equation}
+Here $N(v)$ denotes the neighbors of $v$ and an unreachable group has infinite rank. The multi-anchor distance vector breaks ties between anchors by satellite ID. Each satellite stores its own links, group routes and neighbor announcements. The simulator delivers messages but does not supply a global shortest-path table to the forwarding protocol.
+
+\subsection{Downstream bottleneck pressure}
+Let $\rho_{vu}$ be the requested rate divided by capacity on link $vu$. The local congestion score is
+\begin{equation}
+p_{vu}=\frac{r^2}{1-r}+10^4\max(\rho_{vu}-1,0)^2,
+\quad r=\min(\rho_{vu},0.999).
+\end{equation}
+This dimensionless score distinguishes overloaded links without interpreting the value as a queueing delay. The pressure at a landing site is zero. For the set $\mathcal S_g(v)$ of minimum-hop successors, the update is
+\begin{equation}
+P_g(v)=Q\left(\min_{u\in\mathcal S_g(v)}
+\max\{p_{vu},\gamma P_g(u)\}\right),
+\end{equation}
+where $\gamma=0.85$ and $Q$ rounds to the nearest multiple of 0.05. An unavailable successor announcement cannot support an update.
+
+The downstream policy ranks neighbors by $\gamma P_g(u)$ alone. The first link's score enters the recursion but is not added again to the neighbor's price. The local policy instead ranks neighbors by $p_{vu}$. In the steady-state experiments both policies select only rank-decreasing steps. The forwarder checks the version, validation status and installed rank at each hop, and rejects repeated nodes. If no safe next hop exists, the path fails.
+\begin{steps}{Algorithm 2: Pressure feedback}
+\item Start with minimum-hop paths. Measure requested rates on incident links.
+\item Exchange pressure for eight rounds using (11). The local policy skips this exchange.
+\item For each microflow, restrict candidates to valid successors. Let $p^*$ be the lowest price.
+\item Retain the previous next hop if eligible and priced at most $p^*+0.08$. Otherwise, break minimum-price ties with a deterministic hash of the microflow class, satellite and group.
+\item Reassess the same demand without carrying over prior allocations. Stop after three cycles, a fixed assignment or a two-cycle oscillation.
+\end{steps}
+
+\subsection{Pre-convergence and Intent-Scoped Update}
+During pre-convergence, satellites compute routes for the next-slot topology and its landing sites, but exchange messages over the current control topology. A new link does not carry announcements before activation. The destinations associated with an accepted move constitute its rewiring intent. Both endpoints receive the corresponding group IDs.
+\begin{steps}{Algorithm 3: Intent-Scoped Update}
+\item Give each designated group a priority radius of eight at both endpoints.
+\item Sort pending groups by validation priority, then by decreasing remaining radius, then by increasing group ID. Advertise at most eight groups per satellite per round.
+\item On receipt, update the route. Retain the larger of the local radius and the received radius minus one, floored at zero.
+\item At cutover, activate the new links and trigger updates at their endpoints. Continue until the queues are empty.
+\end{steps}
+Priority affects the order of announcements, not the validity test or the rank recurrence.
+\section{Experimental Design}
+\subsection{Paired simulations}
+We use a StarPerf Walker shell with 72 planes of 22 satellites at 550 km and inclination $53^\circ$. Slots last 57 s. We draw 238 failed satellites without replacement using seed 42 and hold them fixed. After excluding development and validation slots, we sample ten slots from each of ten consecutive intervals spanning slots 11--1,000, using seed 20261004. All comparisons use the same 100 targets unless noted otherwise.
+
+We calibrate the offered rate on the damaged LSL baseline with $K=9$ and effective capacities of 7.2 Gbps for both ISLs and downlinks. The larger of the two peak requested utilizations approaches the target stress. The targets 0.4, 0.6 and 1.3 give mean offered rates of 45.31, 70.16 and 175.18 Gbps. These are not mean link utilizations. Evaluation uses 1.8 Gbps per ISL and 7.2 Gbps per satellite downlink. Demand, rate and microflow order are identical across methods within each slot and load level.
+
+At heavy load and $K=9$ we cross two topologies with three routing policies. The load and span studies compare LSL with minimum-hop routing, THR with minimum-hop routing, and THR with downstream pressure. We use $K=1,5,9$ at the same heavy offered rate. Reusing overlapping conditions gives 1,800 method-slot records, with 100 paired observations per comparison. We finish distance propagation before steady-state evaluation.
+\subsection{Metrics}
+Throughput is $\sum_i s_i$. We report mean ISL hop count and propagation delay, weighted by admitted rates:
+\begin{equation}
+\bar h=\frac{\sum_i s_i n_i}{\sum_i s_i},\qquad
+\bar\tau=\frac{\sum_i s_i\tau_i}{\sum_i s_i}.
+\end{equation}
+Here $n_i$ and $\tau_i$ describe the selected path. Delay excludes access, downlink, processing, queueing and retransmission. For common traffic, both methods use $w_i=\min(s_i^A,s_i^B)$ instead. This comparison holds the volume of each microflow fixed.
+
+We compute the 95th and 99th percentiles of requested utilization and the share above capacity over all available ISLs, including idle ones, in each slot. We then average across slots. For metric $X$, the paired change is the mean of $100(X_{B,t}/X_{A,t}-1)$, not the ratio of the two means. We report 95\% intervals using 1.96 standard errors, without adjustment for temporal dependence.
+\subsection{Pre-convergence and cutover}
+We compare ordinary updates, Intent and random priority. The random control matches the number of groups at each endpoint and the radius. Each uses 1 Mbps of control bandwidth. The timing model includes intent distribution, serialization, propagation, processing, queueing and expected retransmissions, but excludes topology computation from the reported announcement times.
+
+The reference set $R$ contains safe entries after ordinary pre-convergence on the current control links. The three policies agree on final reachability and rank. An entry belongs to $J_r$ at round $r$ if it matches the reference rank and every eligible equal-hop successor leads safely to a landing site. For predicted demand $w_{vg}$,
+\begin{equation}
+C_r=\frac{\sum_{(v,g)\in J_r}w_{vg}}{\sum_{(v,g)\in R}w_{vg}},
+\qquad A_r=\frac{|J_r|}{|R|}.
+\end{equation}
+The primary endpoint is the first round after which $C_r$ stays at or above 95\% through the end of the exchange. We also measure sustained 99\% entry readiness and queue clearance. Readiness does not imply that capacity is available. For paired round differences we use two-sided Student's $t$ intervals.
+
+In the separate cutover study we deduct the recorded planning time and intent distribution from the 57-s preparation window. We audit actual demand after switching and integrate admitted rates over the intervals between updates. This experiment enables successor announcements and allows up to two extra hops during pressure feedback after structural convergence. All three policies share this configuration. We do not pool these outcomes with the equal-hop study.
+\section{Results}
+\subsection{Where THR changes the graph}
+Under heavy load with $K=9$, 96 slots used 16 clusters and four used 15. Each cluster had 16 members. On average, 96.08 distinct satellites participated, 43.18 appeared in multiple clusters, and 89.72 delegated port control. The selected clusters covered 34.70\% of the baseline reachable HopWork, not 34.70\% of traffic volume.
+
+The first round generated 142.74 candidates on average. Accepted moves came from 11.08 clusters per slot. Relative to 2,165.85 available LSL edges, THR added 18.92 and removed 7.80, a net increase of 11.12. The changes include both replacements and use of idle ports.
+\wideplot{04}{Slot 17 before and after rewiring. Orange links are additions, dashed red links are removals, and crosses indicate failures. The insets unwrap the phase boundary.}
+\plot{05}{Rewiring counts and termination conditions over 100 slots.}
+\subsection{Separating topology and route choice}
+\begin{table*}[!t]\centering
+\caption{Heavy load, $K=9$: means over 100 slots. Utilization statistics refer to requested load.}
+\begin{tabular}{llrrrrrr}\toprule
+Topology & Routing & Gbps & Hops & Delay (ms) & P95 (\%) & P99 (\%) & Overloaded (\%)\\\midrule
+LSL & Minimum hop &101.117&4.505&30.314&112.79&254.77&6.00\\
+LSL & Local score &104.801&4.511&30.250&111.16&241.43&6.00\\
+LSL & Downstream &107.494&4.594&30.874&112.89&229.48&6.18\\
+THR & Minimum hop &103.198&4.306&29.831&107.48&245.46&5.64\\
+THR & Local score &107.043&4.318&29.813&106.18&231.44&5.63\\
+THR & Downstream &109.986&4.400&30.427&107.93&221.40&5.77\\\bottomrule
+\end{tabular}\end{table*}
+With minimum-hop routing fixed, THR cut mean hops by 4.20\% and raised throughput by 2.95\%. With downstream routing fixed, the corresponding changes were $-3.99$\% and $+3.22$\%. In the latter comparison, hops fell in 92 slots and throughput rose in 83.
+
+Holding THR fixed, downstream pressure raised throughput from 103.198 to 109.986 Gbps. The paired increase was 6.58\%, with a 2.14\% increase in mean hops and a 1.96\% increase in propagation delay. The hop statistic weights flows by admitted rate. It can rise when longer flows gain capacity even if the routing rule never takes an extra hop.
+
+The combined scheme beat the original LSL minimum-hop baseline on throughput in all 100 slots and on both throughput and hops in 69. The delay interval includes zero.
+\wideplot{06}{Absolute performance by topology and forwarding policy under heavy load.}
+\subsection{Load sensitivity}
+\begin{table*}[!t]\centering
+\caption{Paired changes in percent with 95\% interval half-widths. Topology changes LSL to THR under minimum-hop routing. Routing changes minimum-hop to downstream pressure on THR. Combined changes both.}
+\begin{tabular}{llrrr}\toprule
+Load & Change & Throughput & Hops & Propagation delay\\\midrule
+Light & Topology & $+0.48\pm0.57$ & $-10.46\pm0.62$ & $-4.53\pm0.50$\\
+Light & Routing & $+1.93\pm0.30$ & $+0.64\pm0.14$ & $+0.27\pm0.16$\\
+Light & Combined & $+2.40\pm0.51$ & $-9.89\pm0.60$ & $-4.28\pm0.48$\\
+Medium & Topology & $+2.10\pm0.79$ & $-9.70\pm0.64$ & $-4.28\pm0.53$\\
+Medium & Routing & $+4.27\pm0.38$ & $+1.22\pm0.19$ & $+0.89\pm0.22$\\
+Medium & Combined & $+6.44\pm0.84$ & $-8.61\pm0.60$ & $-3.44\pm0.50$\\
+Heavy & Topology & $+2.95\pm0.81$ & $-4.20\pm0.73$ & $-1.41\pm0.61$\\
+Heavy & Routing & $+6.58\pm0.33$ & $+2.14\pm0.27$ & $+1.96\pm0.28$\\
+Heavy & Combined & $+9.71\pm0.85$ & $-2.17\pm0.67$ & $+0.51\pm0.58$\\\bottomrule
+\end{tabular}\end{table*}
+The light-load baseline already carried 93.73\% of demand, or 42.530 Gbps. THR reduced hops in every slot, but its throughput interval included zero. At medium load, the combined scheme raised throughput from 59.785 to 63.872 Gbps and reduced hops from 4.713 to 4.302. The propagation delay fell from 31.909 to 30.779 ms. At heavy load, the contribution of downstream routing to throughput exceeded that of rewiring.
+\wideplot{07}{Changes relative to the respective paired baselines at three load levels. Error bars show 95\% intervals.}
+\subsection{Which bottlenecks change?}
+All six methods reached the same fraction of offered demand in each heavy-load slot, averaging 96.89\%. Yet the fractions actually carried were 59.47\% for LSL minimum-hop, 61.26\% for THR minimum-hop and 65.30\% for THR downstream. The improvement therefore comes from admitting more reachable demand.
+
+On THR, the average slot P99 fell from 245.46\% to 221.40\% with downstream pressure. The mean paired decline was 9.03\%. The fraction of overloaded links rose from 5.64\% to 5.77\%, a paired increase of 0.14 percentage points. Severe overload can fall without reducing the number of overloaded links. In the two THR configurations, 20.61\% and 18.99\% of demand, respectively, used at least one added ISL.
+\plot{08}{Requested utilization ranked across pooled link observations. The inset shows the busiest 5\%. The dotted line marks capacity.}
+\subsection{Common traffic}
+For the two THR policies, we compare each with minimum-hop routing on LSL. The common volumes average 93.594 and 92.144 Gbps. With minimum-hop routing, THR reduced common-traffic hops by $2.97\pm0.50$\% and delay by $0.59\pm0.31$\%. With downstream pressure, the reductions were $3.09\pm0.50$\% and $0.97\pm0.32$\%. Both comparisons reduced common-traffic hops in every slot. The weights differ between comparisons, so subtracting these figures would not isolate the routing effect.
+\wideplot{09}{Paired changes against LSL minimum-hop routing, using each scheme's own traffic and the traffic carried by both. Each point represents one slot.}
+\subsection{Cross-plane span}
+With $K=1$, the baseline averaged 8.863 hops, leaving more room for shortcuts. At $K=9$ the relative reduction is smaller, but absolute throughput is highest.
+\begin{table}[!t]\centering
+\caption{Combined scheme relative to LSL minimum-hop routing at each span.}
+\begin{tabular}{rrrrr}\toprule
+$K$ & LSL Gbps & THR Gbps & Gain (\%) & Hops (\%)\\\midrule
+1&71.421&75.335&5.91&$-12.43$\\
+5&86.917&91.832&6.13&$-5.26$\\
+9&101.117&109.986&9.71&$-2.17$\\\bottomrule
+\end{tabular}\end{table}
+\wideplot{10}{Absolute performance at three maximum cross-plane separations, with fixed offered rates.}
+\subsection{Computation and control traffic}
+THR averaged 2.52 rounds, with 48 slots stopping after two and 52 after three. The optimizer took 21.87 s on average. The full topology call, including baseline assignment and predicted-traffic evaluation, averaged 30.37 s (range 21.68--37.25 s). These times are nested.
+
+On THR, distance propagation took 15.71 rounds and 14.64 MB on average. The 24 pressure rounds added 29.97 MB. The total of 44.61 MB counts point-to-point message fields across the constellation, excluding link-layer framing and retransmission.
+\subsection{Rewiring budget}
+On the first 20 slots, we crossed one to four rounds with four, eight or twelve moves per round and added a single-round budget of 16. All variants used adaptive termination. Within each routing policy we weighted each microflow by its minimum admitted rate across all 13 budgets.
+\begin{table}[!t]\centering
+\caption{Selected budgets under downstream pressure, 20-slot means.}
+\begin{tabular}{rrrrr}\toprule
+Limit & Moves & Common hops & Gbps & Time (s)\\\midrule
+$1\times16$ &15.75&4.0000&69.070&28.03\\
+$2\times8$ &15.35&3.9944&69.267&36.90\\
+$2\times12$ &18.45&3.9792&69.252&35.53\\
+$3\times8$ &18.25&3.9801&69.581&41.70\\
+$3\times12$ &18.70&3.9775&69.241&35.52\\
+$4\times8$ &18.55&3.9792&69.593&40.78\\\bottomrule
+\end{tabular}\end{table}
+At eight moves per round, increasing the limit from two to three rounds saved 0.0143 hops (95\% CI 0.0040--0.0246). A fourth round saved only 0.0009 hops (CI $[-0.0010,0.0027]$). Under minimum-hop routing the corresponding savings were 0.0134 and 0.0009 hops. The $2\times12$ setting gave similar common hops but 0.47\% less throughput than $3\times8$. Its measured runtime was about 15\% lower, although concurrent runs can affect wall time. The results support a budget near diminishing returns, not a unique optimum.
+\subsection{Intent and route readiness}
+The reference covers 96.87\% of predicted demand and 83.13\% of satellite-group entries on average. Intent reached the traffic target earlier in 77 slots, tied in 18 and was later in five. Against ordinary updates, it saved 3.07 rounds (95\% CI 2.21--3.93), 83.44 ms and 2.122 MB including intent distribution. Against random priority it saved 3.50 rounds (CI 2.71--4.29).
+\begin{table}[!t]\centering
+\caption{Pre-convergence means. Time and volume refer to the traffic target.}
+\begin{tabular}{lrrrrr}\toprule
+Policy & 95\% & ms & MB & 99\% & Drain\\\midrule
+Ordinary&26.49&728.30&18.649&34.28&43.56\\
+Random&26.92&741.63&19.062&35.07&44.25\\
+Intent&23.42&644.86&16.527&35.11&44.27\\\bottomrule
+\end{tabular}\end{table}
+The 99\% entry target took 0.83 more rounds with Intent. In all 70 delayed slots, first attainment coincided with sustained attainment. Random priority also took 0.79 more rounds. This pattern is consistent with competition for announcement slots, although aggregate records do not identify individual delayed groups.
+\plot{11}{Mean readiness of reference-reachable predicted traffic. The table averages per-slot threshold times, not crossings of the mean curve.}
+With sufficient preparation, ordinary updates and Intent both reached 96.88\% of demand at cutover. By the eighth post-switch round, traffic using a dynamic ISL averaged 10.84 Gbps with Intent versus 2.00 Gbps without it. Total throughput rose from 100.00 to 103.48 Gbps despite a 0.31 percentage-point decline in reachability. Ordinary updates caught up, leaving a 0.020\% gain in total delivered volume over 57 s.
+\section{Limitations and Conclusion}
+The net addition of 11.12 links prevents us from attributing all gains to link placement. An edge-count-matched comparison would isolate that contribution. Synthetic demand shares a common base with its forecast, and the fixed failure pattern does not capture moving faults. The model omits optical acquisition failures, packet queues and transport feedback. The simulated timing assumptions and workstation runtimes do not establish a flight-ready implementation.
+
+THR saves the most hops under light load. Under heavy load, choosing among equal-hop routes accounts for more of the throughput gain. Intent changes which routes are ready first: it saves about three announcement rounds for the main traffic target, while delaying full-table readiness slightly. Its practical value depends on how much preparation time is available.
+\begin{thebibliography}{00}
+\bibitem{grid} D. Bhattacherjee and A. Singla, Network topology design at 27,000 km/hour, in \emph{Proc. ACM CoNEXT}, 2019.
+\bibitem{lsl} M. Ali and B. Zhang, LEO topology design under real-world deployment constraints, arXiv:2602.07756, 2026.
+\bibitem{fast} A. Mollakhani, J. Tiamraj, S.-J. Cao, and D. Guo, Inter-satellite link configuration for fast delivery in low-Earth-orbit constellations, arXiv:2511.15861, 2025.
+\bibitem{ondemand} D. Bhattacharjee et al., On-demand routing in LEO mega-constellations with dynamic laser inter-satellite links, arXiv:2406.01953, 2024.
+\bibitem{wang} G. Wang, F. Yang, J. Song, and Z. Han, Optimization for dynamic laser inter-satellite link scheduling with routing: A multi-agent deep reinforcement learning approach, \emph{IEEE Trans. Commun.}, 2024, doi: 10.1109/TCOMM.2023.3347775.
+\bibitem{deng} X. Deng, L. Chang, S. Zeng, L. Cai, and J. Pan, Distance-based back-pressure routing for load-balancing LEO satellite networks, \emph{IEEE Trans. Veh. Technol.}, 2023, doi: 10.1109/TVT.2022.3206616.
+\end{thebibliography}
+\end{document}
